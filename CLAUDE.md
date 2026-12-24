@@ -1,29 +1,29 @@
-# PalletStorage — agent rules
+# PalletStorage: agent rules
 
 ## Git workflow
 
-- **Commit and push directly to `main`.** Do not create feature branches, do not open draft PRs for routine changes. The deployed Vercel target is `main`; branching adds latency without benefit on this project.
-- Skip the "create branch → push → open PR → merge" dance. `git commit` + `git push origin main` is the workflow.
-- Never `--force` push. Never skip hooks (`--no-verify`). If `main` is protected and a push is rejected, surface that to the user instead of working around it.
+- Commit and push routine changes directly to `main`. It is the deployed Vercel target.
+- Never `--force` push. Never skip hooks (`--no-verify`). If a push is rejected, tell the user instead of working around it.
 
-## Stack at a glance
+## Layout
 
-- Next.js 15 App Router + tRPC v11 + Drizzle ORM (postgres-js / Neon).
-- Multi-tenant via Clerk Organizations — every row in business tables has `organization_id`.
-- Web app at `apps/web`, Expo mobile at `apps/mobile`, shared packages under `packages/{api,db,core,ui}`.
-- Migrations live in `packages/db/migrations`; concatenated form in `preview-all.sql` for one-shot setup on Neon.
+One Next.js app in `apps/web` (App Router, server actions, Drizzle, Postgres, plain CSS).
 
-## Domain glossary
+- `src/domain`: pure rules with no database: dates, storage periods, temperature spells, allocation
+- `src/server`: one file per area. Every function takes a `Ctx`, checks the role with `allow`, and filters by `ctx.orgId`
+- `src/app/actions.ts`: reads forms and calls `src/server`. No business rules here
+- `src/app/(staff)`, `portal`, `print`, `export`, `api`: screens, customer login, paper, CSV, sensors
 
-- **Customer**: a 3PL client of the warehouse — the company whose pallets we store. Has billing rates (storage / inbound / outbound) used by `/reports/billing`.
-- **Supplier**: who *ships into* the warehouse on an inbound order. Often the customer's vendor, sometimes the customer themselves.
-- **Pallet**: physical unit of stock. Identified by an LPN; tied to a customer; carries one or more `pallet_items` with qty/lot/expiry.
-- **Inbound / outbound order**: receiving / shipping document. Status walks `open → receiving|picking → closed | cancelled` (see `_stateMachine.ts`).
-- **Movement ledger**: `movements` table records `receive`/`putaway`/`pick`/`ship` events. The billing peak-pallet calc walks this per customer.
+## Rules that protect money and records
 
-## Conventions
+- Money is integer cents. Temperatures are integer tenths of a degree F. Billing uses calendar dates in the warehouse's time zone, never timestamps.
+- `movements` and `readings` are append-only, enforced by triggers. Fix a mistake with a new row.
+- Every charge has a `source_key`, unique per warehouse. Posting twice must do nothing.
+- A missing price is `null` and blocks the invoice. Never turn it into 0.
+- Customer logins are locked to `ctx.accountId`. A new query a customer can reach needs that filter and a test.
+- Use `PALLET_DATABASE_URL`. Never read `DATABASE_URL`: version 1's database may still be behind it.
+- Drizzle does not know about the triggers at the end of `drizzle/0000_init.sql`. Do not regenerate that file; add a new migration.
 
-- Money is integer **cents** everywhere (`unitPriceCents`, `storageRateCentsPerPalletMonth`, …). Never floats.
-- All tRPC procedures gate on `requireOrgId(ctx)` — no cross-tenant reads.
-- Manager-gated mutations use `managerProcedure`; everyday intake uses `tenantProcedure`.
-- For UI, prefer kit components (`Btn`, `Card`, `PageTitle`, `Tag`, `TextField`) from `~/components/kit`.
+## Checks
+
+`pnpm typecheck && pnpm test && pnpm build && pnpm e2e`. See the README for the databases they need. The demo data comes from `src/server/seed.ts`, which calls the real services. Keep it invented: this repository is public.
