@@ -13,6 +13,8 @@ pnpm demo
 
 Open http://localhost:3000. The demo needs no database or accounts. It invents a warehouse with ten weeks of history and resets when you restart it. The first page after sign-in takes a few seconds while it builds that history.
 
+![Today: rooms, temperatures, rack space and jobs waiting](docs/today.png)
+
 ## What it does
 
 | Who | What they can do |
@@ -30,7 +32,7 @@ Open http://localhost:3000. The demo needs no database or accounts. It invents a
 
 ## Not included
 
-- Live QuickBooks sync. Billing has a CSV in QuickBooks Online's invoice import layout. Importing into a real QuickBooks company has not been tested.
+- Live QuickBooks sync. Billing has a CSV with the columns [QuickBooks Online's invoice import](https://quickbooks.intuit.com/learn-support/en-us/help-article/import-export-data-files/import-multiple-invoices/L7E9Xrd8l_US_en_US) requires. That import refuses negative lines, so invoices with a credit are left out. Importing into a real QuickBooks company has not been tested.
 - Sending email. You download or print an invoice and send it yourself.
 - A native phone app. The web app is built for phones, and hand scanners work as keyboards.
 - More than one building per warehouse account, dock appointments, and moving data over from version 1.

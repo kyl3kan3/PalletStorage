@@ -100,12 +100,18 @@ test("customer order goes through picking, shipping and invoice", async ({ brows
   await expect(office).toHaveURL(/billing\/invoices/);
   const invoice = (await office.getByRole("heading", { level: 1 }).textContent())!.match(/INV-\d+/)![0];
 
+  const books = async () => (await office.context().request.get("/export/quickbooks?from=2020-01-01")).text();
+  expect(await books()).not.toContain(invoice);
+
   await customer.goto("/portal/invoices");
   await expect(customer.getByText(invoice)).toHaveCount(0);
   await office.getByRole("button", { name: "Mark as sent" }).click();
   await expect(office.getByRole("heading", { level: 1 })).toContainText("Sent");
   await customer.reload();
   await expect(customer.getByText(invoice)).toBeVisible();
+  const file = await books();
+  expect(file).toContain(`${invoice},Lakeside Seafood,`);
+  expect(file).not.toMatch(/,-\d/);
 });
 
 test("customers cannot open other customers' paperwork", async ({ browser }) => {

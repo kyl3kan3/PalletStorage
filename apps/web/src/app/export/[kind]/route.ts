@@ -39,8 +39,12 @@ async function build(ctx: Ctx, kind: string, q: URLSearchParams): Promise<{ name
     case "quickbooks": {
       if (ctx.role !== "owner" && ctx.role !== "office") return null;
       const rows: Rows = [["InvoiceNo", "Customer", "InvoiceDate", "DueDate", "Item", "ItemDescription", "ItemQuantity", "ItemRate", "ItemAmount"]];
-      for (const { invoice: i, account } of (await listInvoices(ctx)).filter((r) => r.invoice.status === "sent" || r.invoice.status === "paid")) {
-        for (const g of (await getInvoice(ctx, i.id))!.summary) rows.push([i.number, account.name, usDate(i.issuedOn), usDate(i.dueOn), g.name.split(",")[0]!, g.name, g.qty, dollars(g.rateCents), dollars(g.amountCents)]);
+      const wanted = (await listInvoices(ctx)).filter((r) => (r.invoice.status === "sent" || r.invoice.status === "paid") && r.invoice.issuedOn >= get("from")).slice(0, 100);
+      for (const { invoice: i, account } of wanted) {
+        const { summary } = (await getInvoice(ctx, i.id))!;
+        // QuickBooks refuses a file with any negative line, so an invoice with a credit is left for entering by hand.
+        if (summary.some((g) => g.amountCents < 0)) continue;
+        for (const g of summary) rows.push([i.number, account.name, usDate(i.issuedOn), usDate(i.dueOn), g.name.split(",")[0]!, g.name, g.qty, dollars(g.rateCents), dollars(g.amountCents)]);
       }
       return { name: `quickbooks-invoices-${today(ctx)}`, rows };
     }
