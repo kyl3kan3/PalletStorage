@@ -1,153 +1,64 @@
-# WMS — Pallet Storage / Warehouse Management System
+# PalletStorage
 
-Multi-tenant SaaS WMS: inbound receiving & putaway, inventory/location tracking, outbound picking & shipping, barcode/QR scanning. Deployable on Vercel with a Neon Postgres backend.
+Software for a small cold-storage warehouse that keeps other companies' pallets. It answers three questions: whose pallet is where, did it stay cold, and what do we bill for it.
 
-## Stack
-- pnpm workspaces + Turborepo monorepo
-- Next.js 15 (web dashboard) + Expo (mobile)
-- tRPC, Drizzle + Postgres, Clerk (auth)
+This is version 2, rebuilt from scratch. Version 1 is in the git history before this rebuild.
 
-## Layout
+## Try it
+
 ```
-apps/
-  web/     Next.js dashboard
-  mobile/  Expo app for floor staff
-packages/
-  api/     tRPC routers (shared)
-  db/      Drizzle schema + migrations
-  core/    Domain logic (putaway, pick path, LPN)
-  ui/      Shared React components (web)
-  config/  Shared tsconfig/eslint presets
-```
-
-## Row-level security
-Migration `0001_rls.sql` enables RLS on every tenant-scoped table. The policies
-read `current_setting('app.org_id')`, so application queries must run under a
-role that does **not** bypass RLS (e.g. `wms_app`) and must set the tenant id
-per request:
-```sql
-SET LOCAL app.org_id = '<org-uuid>';
-```
-Tenant scoping in the tRPC layer is belt-and-suspenders — if a procedure ever
-forgets `organizationId = X`, RLS still filters it out.
-
-## Getting started
-```bash
 pnpm install
-cp .env.example .env           # fill in DATABASE_URL + Clerk keys
-pnpm db:migrate
-pnpm dev
+pnpm demo
 ```
 
-## Deploy a preview to Vercel
+Open http://localhost:3000. The demo needs no database or accounts. It invents a warehouse with ten weeks of history and resets when you restart it. The first page after sign-in takes a few seconds while it builds that history.
 
-The repo ships with `vercel.json` and `.env.production.example`. End-to-end
-setup takes ~15 minutes and needs a Postgres instance and a Clerk instance.
+![Today: rooms, temperatures, rack space and jobs waiting](docs/today.png)
 
-### 1. Provision Postgres
-In the Vercel dashboard → **Storage** → **Create Database** → **Postgres**.
-Attach it to the project you'll create in step 3. Copy the `POSTGRES_URL`
-value shown in the "Quickstart" tab — that's your `DATABASE_URL`.
+## What it does
 
-### 2. Apply migrations
-Run once from your laptop against the hosted DB:
-```bash
-DATABASE_URL="postgres://..." pnpm db:migrate
+| Who | What they can do |
+| --- | --- |
+| Dock | Receive trucks, print pallet labels, scan pallets into racks, pick and ship orders, log temperatures (also with no signal), hold pallets |
+| Office | All of that, plus customers, rates, invoices, temperature sign-off, rooms and sensors |
+| Owner | All of that, plus owner logins and turning logins off |
+| Customer | See their own stock, invoices and room temperatures, and request shipments |
+
+**Billing.** Handling posts when a truck is finished. Storage posts by itself, three ways per customer: anniversary, split month or daily. Work with no agreed price stops the invoice and never goes out as $0. Each storage period can only be charged once.
+
+**Temperatures.** Every reading keeps the limit that applied when it was taken, and readings cannot be edited or deleted. When a room is out of range for longer than its defrost allowance, someone has to write down what happened, and the app lists every pallet that was in the room at the time. Finished days are signed off, with a warning after 7 working days, the review window in [21 CFR 117.206](https://www.ecfr.gov/current/title-21/chapter-I/subchapter-B/part-117/subpart-D/section-117.206). The app helps keep those records. It does not make a site compliant by itself.
+
+**Lot trace.** Any lot code shows where it came from, where it is now and who received it, with a CSV.
+
+## Not included
+
+- Live QuickBooks sync. Billing has a CSV with the columns [QuickBooks Online's invoice import](https://quickbooks.intuit.com/learn-support/en-us/help-article/import-export-data-files/import-multiple-invoices/L7E9Xrd8l_US_en_US) requires. That import refuses negative lines, so invoices with a credit are left out. Importing into a real QuickBooks company has not been tested.
+- Sending email. You download or print an invoice and send it yourself.
+- A native phone app. The web app is built for phones, and hand scanners work as keyboards.
+- More than one building per warehouse account, dock appointments, and moving data over from version 1.
+
+## Run it for real
+
+1. Create an empty Postgres database. Do not reuse the version 1 database.
+2. Set `PALLET_DATABASE_URL` and `SETUP_CODE` (see `.env.example`).
+3. Deploy `apps/web`. On Vercel, every build with `PALLET_DATABASE_URL` set updates the database first, and a failed update stops the deploy. Anywhere else, run `pnpm db:migrate` before you deploy.
+4. Open `/setup`, enter the setup code and create your login. Then remove `SETUP_CODE`.
+5. In Settings, add rooms and rack positions. Add customers with their rates. Import what is already in the building from **Settings, Import opening stock**.
+
+On Vercel, a preview with no `PALLET_DATABASE_URL` runs the demo. Production without it shows an error page on every screen.
+
+## Sensors
+
+Add a sensor in Settings, tick "Sends its own readings" and copy its key. Then have the sensor or its gateway send:
+
 ```
-This applies `0000_init` → `0004_cycle_counts` plus the RLS policies.
-Re-run after pulling new migrations.
-
-### 3. Create the Vercel project
-- **Import** this repo in Vercel.
-- Leave **Root Directory** blank — the root `vercel.json` pins the build
-  command (`pnpm --filter @wms/web... build`) and output directory.
-- **Framework Preset**: Next.js (auto-detected).
-
-### 4. Set up Clerk
-- Create an instance at <https://clerk.com>. Dev instance is fine for a
-  preview; production keys needed for public sharing.
-- Copy the three `CLERK_*` keys into Vercel env vars (see
-  `.env.production.example`).
-- Optional: add a **Webhook endpoint** at
-  `https://<your-app>.vercel.app/api/webhooks/clerk`, subscribe to user +
-  organization events, and paste the signing secret as
-  `CLERK_WEBHOOK_SIGNING_SECRET`. Without this, users can sign in but
-  won't get provisioned in the WMS tables — which means every tRPC call
-  will 403. For a first smoke test you can create the org/user rows by
-  hand in Postgres.
-
-### 5. (Optional) QuickBooks
-
-The QuickBooks Online integration can round-trip three things: inbound
-orders → Bills, shipped outbound orders → Invoices, and cycle-count
-variances → sparse QtyOnHand updates on each Item.
-
-**One-time setup (in QBO):**
-1. <https://developer.intuit.com> → **My Apps** → create a new app for
-   "Accounting". Copy the Client ID + Client Secret.
-2. Under **Redirect URIs**, add
-   `https://<your-app>.vercel.app/api/quickbooks/callback`.
-3. Create a **Sandbox Company** in the Intuit developer dashboard if you
-   don't already have one.
-
-**Vercel env vars:**
+curl -X POST https://your-site/api/readings \
+  -H "Authorization: Bearer $SENSOR_KEY" -H "Content-Type: application/json" \
+  -d '{"tempF": -4.2, "at": "2026-12-24T15:00:00Z"}'
 ```
-QBO_CLIENT_ID=<from Intuit>
-QBO_CLIENT_SECRET=<from Intuit>
-QBO_ENV=sandbox
-```
-The redirect URI is derived at request time from the deployment origin,
-so there's nothing to configure beyond what you tell Intuit.
 
-**In-app:**
-1. Go to `/settings/integrations` → **Connect**.
-2. Intuit consent flow → picks your sandbox company → redirects back.
-3. Set a **unit price** on each product (inline on `/products`) so
-   Bills and Invoices post non-zero dollar amounts. Lines without a
-   unit price will still export — they'll just show `$0`.
-4. The export creates QBO Vendors / Customers automatically (from the
-   order's supplier / customer field) and picks sensible default
-   chart-of-accounts entries (Income, COGS, Inventory Asset). If your
-   sandbox is missing those account types the export throws a clear
-   error.
+`at` is optional. Sending the same time twice stores one reading.
 
-**Inbound webhooks (optional):**
+## Tests
 
-To know when someone edits an exported Invoice or Bill inside QBO, add
-a webhook subscription:
-
-1. Intuit dev dashboard → your app → **Webhooks**.
-2. Endpoint: `https://<your-app>.vercel.app/api/webhooks/quickbooks`.
-3. Subscribe to the entity types you care about (Invoice, Bill, Item,
-   etc.). Intuit generates a **Verifier Token**.
-4. Set `QBO_WEBHOOK_VERIFIER_TOKEN=<token>` in Vercel and redeploy.
-
-Each inbound event is persisted to `quickbooks_webhook_events` and
-surfaced on `/settings/integrations`. The receiver verifies every
-payload via HMAC-SHA256 against the raw body and rejects unsigned
-requests with 401 — bypassing this check is a CSRF vector, so don't
-"temporarily disable" it.
-
-Intuit has [announced a payload structure change](https://medium.com/intuitdev/upcoming-change-to-webhooks-payload-structure-2a87dab642d0) —
-our parser reads fields defensively and stores the raw payload in
-`rawPayload`, so new fields flow through without code changes.
-
-Skip this section entirely if you don't want the integration — the
-rest of the dashboard works without it.
-
-### 6. Deploy
-Vercel rebuilds on every push to `main`. Preview deployments run on each
-PR. The `output: 'standalone'` setting in `next.config.mjs` is harmless
-on Vercel (it's an opt-in for self-hosting via the Dockerfile).
-
-### Troubleshooting
-- **"Organization not provisioned"** on every request → Clerk webhook
-  isn't firing. Either wire it up or insert an `organizations` +
-  `memberships` row manually.
-- **RLS denies everything** → application runs under a role that
-  `FORCE`s RLS; confirm migrations applied and that the connection
-  string's role is not a superuser bypassing RLS. For first boot, a role
-  that does bypass RLS (Neon/Vercel Postgres's default) is fine.
-- **Build fails resolving `@wms/api`** → ensure `vercel.json`
-  `buildCommand` is `pnpm --filter @wms/web... build` (the `...`
-  includes workspace deps).
+`pnpm test` needs a Postgres database whose name contains `test`, because it wipes it. The default is `postgres://ps:ps@localhost:5432/ps_test`; `TEST_DATABASE_URL` changes it. `pnpm build && pnpm e2e` runs the browser tests and also needs a migrated `ps_e2e` database (`E2E_DATABASE_URL`).
