@@ -41,7 +41,7 @@ Open http://localhost:3000. The demo needs no database or accounts. It invents a
 
 1. Create an empty Postgres database. Do not reuse the version 1 database.
 2. Set `PALLET_DATABASE_URL` and `SETUP_CODE` (see `.env.example`).
-3. Run `pnpm db:migrate`, then deploy `apps/web`.
+3. Deploy `apps/web`. On Vercel, every build with `PALLET_DATABASE_URL` set updates the database first, and a failed update stops the deploy. Anywhere else, run `pnpm db:migrate` before you deploy.
 4. Open `/setup`, enter the setup code and create your login. Then remove `SETUP_CODE`.
 5. In Settings, add rooms and rack positions. Add customers with their rates. Import what is already in the building from **Settings, Import opening stock**.
 
