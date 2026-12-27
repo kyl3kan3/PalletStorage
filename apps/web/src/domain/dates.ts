@@ -49,5 +49,13 @@ export function workingDaysBetween(from: Day, to: Day): number {
 
 export const showDay = (d: Day | null | undefined) =>
   d ? new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${d}T00:00:00Z`)) : "";
-export const showTime = (at: Date, tz: string) =>
-  new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at);
+const timeFormatter = (tz: string) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+// A chart formats consecutive points in one zone. Keep just that formatter, never a reading.
+let lastTime: { zone: string; formatter: Intl.DateTimeFormat } | undefined;
+export const showTime = (at: Date, tz: string) => {
+  if (typeof tz !== "string") return timeFormatter(tz).format(at);
+  if (lastTime?.zone !== tz) lastTime = { zone: tz, formatter: timeFormatter(tz) };
+  return lastTime.formatter.format(at);
+};
