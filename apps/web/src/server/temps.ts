@@ -113,8 +113,30 @@ export const writeUp = (ctx0: Ctx, id: string, input: { cause: string; action: s
 
 export async function roomStatus(ctx: Ctx) {
   const rooms = await ctx.db.select().from(s.rooms).where(eq(s.rooms.orgId, ctx.orgId)).orderBy(asc(s.rooms.name));
+  // Probe two recent readings per room using the existing index. If their
+  // timestamps tie, run the original lookup in the same statement.
   const last = rowsOf<{ roomId: string; tenths: number; takenAt: Date | string; out: boolean }>(await ctx.db.execute(sql`
-    select distinct on (room_id) room_id as "roomId", tenths, taken_at as "takenAt", out from readings where org_id = ${ctx.orgId} order by room_id, taken_at desc`));
+    with indexed as materialized (
+      select r.id as "roomId", last.tenths, last.taken_at as "takenAt", last.out, last.has_tie as "hasTie"
+      from rooms r
+      cross join lateral (
+        select recent.tenths, recent.taken_at, recent.out,
+          lead(recent.taken_at) over (order by recent.taken_at desc) = recent.taken_at as has_tie
+        from (
+          select tenths, taken_at, out from readings
+          where org_id = r.org_id and room_id = r.id order by taken_at desc limit 2
+        ) recent
+        order by recent.taken_at desc limit 1
+      ) last
+      where r.org_id = ${ctx.orgId}
+    ), fallback as materialized (
+      select distinct on (room_id) room_id as "roomId", tenths, taken_at as "takenAt", out from readings where org_id = ${ctx.orgId} order by room_id, taken_at desc
+    )
+    select "roomId", tenths, "takenAt", out from indexed
+    where not exists (select 1 from indexed where "hasTie")
+    union all
+    select "roomId", tenths, "takenAt", out from fallback
+    where exists (select 1 from indexed where "hasTie")`));
   const space = rowsOf<{ roomId: string; slots: number; used: number }>(await ctx.db.execute(sql`
     select pos.room_id as "roomId", sum(pos.capacity)::int as slots,
       (select count(*) from pallets p join positions q on q.id = p.position_id where q.room_id = pos.room_id)::int as used
