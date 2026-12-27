@@ -113,8 +113,30 @@ export const writeUp = (ctx0: Ctx, id: string, input: { cause: string; action: s
 
 export async function roomStatus(ctx: Ctx) {
   const rooms = await ctx.db.select().from(s.rooms).where(eq(s.rooms.orgId, ctx.orgId)).orderBy(asc(s.rooms.name));
+  // Probe two recent readings per room using the existing index. If their
+  // timestamps tie, run the original lookup in the same statement.
   const last = rowsOf<{ roomId: string; tenths: number; takenAt: Date | string; out: boolean }>(await ctx.db.execute(sql`
-    select distinct on (room_id) room_id as "roomId", tenths, taken_at as "takenAt", out from readings where org_id = ${ctx.orgId} order by room_id, taken_at desc`));
+    with indexed as materialized (
+      select r.id as "roomId", last.tenths, last.taken_at as "takenAt", last.out, last.has_tie as "hasTie"
+      from rooms r
+      cross join lateral (
+        select recent.tenths, recent.taken_at, recent.out,
+          lead(recent.taken_at) over (order by recent.taken_at desc) = recent.taken_at as has_tie
+        from (
+          select tenths, taken_at, out from readings
+          where org_id = r.org_id and room_id = r.id order by taken_at desc limit 2
+        ) recent
+        order by recent.taken_at desc limit 1
+      ) last
+      where r.org_id = ${ctx.orgId}
+    ), fallback as materialized (
+      select distinct on (room_id) room_id as "roomId", tenths, taken_at as "takenAt", out from readings where org_id = ${ctx.orgId} order by room_id, taken_at desc
+    )
+    select "roomId", tenths, "takenAt", out from indexed
+    where not exists (select 1 from indexed where "hasTie")
+    union all
+    select "roomId", tenths, "takenAt", out from fallback
+    where exists (select 1 from indexed where "hasTie")`));
   const space = rowsOf<{ roomId: string; slots: number; used: number }>(await ctx.db.execute(sql`
     select pos.room_id as "roomId", sum(pos.capacity)::int as slots,
       (select count(*) from pallets p join positions q on q.id = p.position_id where q.room_id = pos.room_id)::int as used
@@ -130,15 +152,28 @@ export async function roomStatus(ctx: Ctx) {
   });
 }
 
-/** Readings for the log, one local day range at a time. */
-export async function listReadings(ctx: Ctx, f: { from: Day; to: Day; roomId?: string; roomIds?: string[] }) {
+type ReadingRange = { from: Day; to: Day; roomId?: string; roomIds?: string[] };
+
+function readingsInRange(ctx: Ctx, f: ReadingRange) {
   if (!isDay(f.from) || !isDay(f.to)) fail("Pick valid dates.");
   const local = sql`(${s.readings.takenAt} at time zone ${ctx.tz})::date`;
+  return and(eq(s.readings.orgId, ctx.orgId), f.roomId ? eq(s.readings.roomId, f.roomId) : undefined,
+    f.roomIds ? inArray(s.readings.roomId, f.roomIds) : undefined, sql`${local} between ${f.from}::date and ${f.to}::date`);
+}
+
+/** Readings for the log, one local day range at a time. */
+export async function listReadings(ctx: Ctx, f: ReadingRange) {
   return ctx.db.select({ reading: s.readings, room: s.rooms.name, probe: s.probes.name, by: s.users.name }).from(s.readings)
     .innerJoin(s.rooms, eq(s.rooms.id, s.readings.roomId)).leftJoin(s.probes, eq(s.probes.id, s.readings.probeId)).leftJoin(s.users, eq(s.users.id, s.readings.userId))
-    .where(and(eq(s.readings.orgId, ctx.orgId), f.roomId ? eq(s.readings.roomId, f.roomId) : undefined, f.roomIds ? inArray(s.readings.roomId, f.roomIds) : undefined,
-      sql`${local} between ${f.from}::date and ${f.to}::date`))
-    .orderBy(asc(s.rooms.name), asc(s.readings.takenAt)).limit(20000);
+    .where(readingsInRange(ctx, f)).orderBy(asc(s.rooms.name), asc(s.readings.takenAt)).limit(20000);
+}
+
+/** Chart points need no log notes, labels, or author records. Callers pass their already-scoped room IDs. */
+export async function listChartReadings(ctx: Ctx, f: { from: Day; to: Day; roomIds: string[] }) {
+  const r = s.readings;
+  return ctx.db.select({ roomId: r.roomId, takenAt: r.takenAt, tenths: r.tenths, out: r.out, probeId: r.probeId }).from(r)
+    .innerJoin(s.rooms, eq(s.rooms.id, r.roomId))
+    .where(readingsInRange(ctx, f)).orderBy(asc(s.rooms.name), asc(r.takenAt)).limit(20000);
 }
 
 /** Days with readings that nobody has reviewed. The federal rule for storage-only sites allows 7 working days. */

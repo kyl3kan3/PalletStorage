@@ -24,7 +24,8 @@ export function Round({ rooms, userId }: { rooms: Room[]; userId: string }) {
   const put = useCallback((next: Queued[]) => { localStorage.setItem(key, JSON.stringify(next)); setQueue(next); }, [key]);
 
   const send = useCallback(async () => {
-    const waiting = load(key).filter((q) => !q.error);
+    // /api/rounds accepts up to 500. The next retry continues from the oldest unconfirmed reading.
+    const waiting = load(key).filter((q) => !q.error).slice(0, 500);
     if (sending.current || !waiting.length) return;
     sending.current = true;
     try {
@@ -32,9 +33,12 @@ export function Round({ rooms, userId }: { rooms: Room[]; userId: string }) {
       if (res.status === 401) { setSaid({ good: false, text: "You are signed out. Your readings are safe on this phone. Sign in again to send them." }); return; }
       if (!res.ok) throw new Error();
       const { results } = (await res.json()) as { results: { id: string; error?: string }[] };
-      const answer = new Map(results.map((r) => [r.id, r]));
+      const sent = new Set(waiting.map((q) => q.id));
+      const answer = new Map(results
+        .filter((r) => r && sent.has(r.id) && (r.error === undefined || (typeof r.error === "string" && r.error.trim() !== "")))
+        .map((r) => [r.id, r]));
       put(load(key).flatMap((q) => { const a = answer.get(q.id); return !a ? [q] : a.error ? [{ ...q, error: a.error }] : []; }));
-      const good = results.filter((r) => !r.error).length;
+      const good = [...answer.values()].filter((r) => !r.error).length;
       if (good) setSaid({ good: true, text: `${plural(good, "reading")} saved.` });
     } catch {
       setSaid({ good: false, text: "No connection. The readings are on this phone and will send by themselves." });
