@@ -2,6 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
+      "theo-pallet-room-status-20261226": false,
+      "theo-pallet-chart-time-20261227": false,
       "theo-pallet-queue-batches-20261227": false
     }
   }
