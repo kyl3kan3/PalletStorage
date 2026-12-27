@@ -2,7 +2,7 @@ import { addDays, showTime, type Day } from "@/domain/dates";
 import type { Zone } from "@/db/schema";
 import type { Point } from "@/ui/temp-chart";
 import { today, type Ctx } from "./context";
-import { listReadings } from "./temps";
+import { listChartReadings } from "./temps";
 
 type Room = { id: string; name: string; zone: Zone; minTenths: number | null; maxTenths: number | null };
 
@@ -10,7 +10,7 @@ type Room = { id: string; name: string; zone: Zone; minTenths: number | null; ma
 export async function weekCharts(ctx: Ctx, rooms: Room[], days = 7) {
   if (!rooms.length) return [];
   const last = today(ctx), first: Day = addDays(last, 1 - days);
-  const rows = await listReadings(ctx, { from: first, to: last, roomIds: rooms.map((r) => r.id) });
+  const rows = await listChartReadings(ctx, { from: first, to: last, roomIds: rooms.map((r) => r.id) });
   const to = ctx.now().getTime(), from = to - days * 86_400_000;
   const weekday = new Intl.DateTimeFormat("en-US", { timeZone: ctx.tz, weekday: "short" });
   const ticks = Array.from({ length: days }, (_, i) => { const t = from + (i + 0.5) * 86_400_000; return { t, label: weekday.format(t) }; });
@@ -18,8 +18,8 @@ export async function weekCharts(ctx: Ctx, rooms: Room[], days = 7) {
     room,
     chart: {
       name: room.name, zone: room.zone, min: room.minTenths, max: room.maxTenths, from, to, ticks,
-      points: rows.filter((r) => r.reading.roomId === room.id && r.reading.takenAt.getTime() >= from)
-        .map((r): Point => ({ t: r.reading.takenAt.getTime(), v: r.reading.tenths, out: r.reading.out, hand: !r.reading.probeId, when: showTime(r.reading.takenAt, ctx.tz) })),
+      points: rows.filter((r) => r.roomId === room.id && r.takenAt.getTime() >= from)
+        .map((r): Point => ({ t: r.takenAt.getTime(), v: r.tenths, out: r.out, hand: !r.probeId, when: showTime(r.takenAt, ctx.tz) })),
     },
   }));
 }

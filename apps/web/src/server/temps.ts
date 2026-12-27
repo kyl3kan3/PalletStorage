@@ -130,15 +130,28 @@ export async function roomStatus(ctx: Ctx) {
   });
 }
 
-/** Readings for the log, one local day range at a time. */
-export async function listReadings(ctx: Ctx, f: { from: Day; to: Day; roomId?: string; roomIds?: string[] }) {
+type ReadingRange = { from: Day; to: Day; roomId?: string; roomIds?: string[] };
+
+function readingsInRange(ctx: Ctx, f: ReadingRange) {
   if (!isDay(f.from) || !isDay(f.to)) fail("Pick valid dates.");
   const local = sql`(${s.readings.takenAt} at time zone ${ctx.tz})::date`;
+  return and(eq(s.readings.orgId, ctx.orgId), f.roomId ? eq(s.readings.roomId, f.roomId) : undefined,
+    f.roomIds ? inArray(s.readings.roomId, f.roomIds) : undefined, sql`${local} between ${f.from}::date and ${f.to}::date`);
+}
+
+/** Readings for the log, one local day range at a time. */
+export async function listReadings(ctx: Ctx, f: ReadingRange) {
   return ctx.db.select({ reading: s.readings, room: s.rooms.name, probe: s.probes.name, by: s.users.name }).from(s.readings)
     .innerJoin(s.rooms, eq(s.rooms.id, s.readings.roomId)).leftJoin(s.probes, eq(s.probes.id, s.readings.probeId)).leftJoin(s.users, eq(s.users.id, s.readings.userId))
-    .where(and(eq(s.readings.orgId, ctx.orgId), f.roomId ? eq(s.readings.roomId, f.roomId) : undefined, f.roomIds ? inArray(s.readings.roomId, f.roomIds) : undefined,
-      sql`${local} between ${f.from}::date and ${f.to}::date`))
-    .orderBy(asc(s.rooms.name), asc(s.readings.takenAt)).limit(20000);
+    .where(readingsInRange(ctx, f)).orderBy(asc(s.rooms.name), asc(s.readings.takenAt)).limit(20000);
+}
+
+/** Chart points need no log notes, labels, or author records. Callers pass their already-scoped room IDs. */
+export async function listChartReadings(ctx: Ctx, f: { from: Day; to: Day; roomIds: string[] }) {
+  const r = s.readings;
+  return ctx.db.select({ roomId: r.roomId, takenAt: r.takenAt, tenths: r.tenths, out: r.out, probeId: r.probeId }).from(r)
+    .innerJoin(s.rooms, eq(s.rooms.id, r.roomId))
+    .where(readingsInRange(ctx, f)).orderBy(asc(s.rooms.name), asc(r.takenAt)).limit(20000);
 }
 
 /** Days with readings that nobody has reviewed. The federal rule for storage-only sites allows 7 working days. */
