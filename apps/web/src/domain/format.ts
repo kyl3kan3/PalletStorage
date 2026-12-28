@@ -3,9 +3,14 @@ export const money = (cents: number | null | undefined) =>
 
 /** "$1,234.5" to 123450. Null when it is not a plain amount with at most two decimals. */
 export function parseMoney(input: string): number | null {
-  const s = input.trim().replace(/[$,]/g, "");
-  if (!/^-?\d{1,8}(\.\d{1,2})?$/.test(s)) return null;
-  return Math.round(Number(s) * 100);
+  // Validate the original punctuation before removing any currency formatting.
+  const match = /^(-\$?|\$-?)?(\d{1,8}|\d{1,3}(?:,\d{3}){1,2})(?:\.(\d{1,2}))?$/.exec(input.trim());
+  if (!match?.[2]) return null;
+  const [, prefix, whole, fraction = ""] = match;
+  const dollars = whole.replaceAll(",", "");
+  if (dollars.length > 8) return null;
+  const cents = Number(dollars) * 100 + Number(fraction.padEnd(2, "0"));
+  return prefix?.includes("-") ? -cents : cents;
 }
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
