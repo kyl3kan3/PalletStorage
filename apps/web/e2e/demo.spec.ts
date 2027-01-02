@@ -126,7 +126,7 @@ test("customers cannot open other customers' paperwork", async ({ browser }) => 
   const c = await browser.newContext();
   const page = await c.newPage();
   await signIn(page, "Customer");
-  for (const url of [`/print/invoice/${others[0]}`, `/print/bol/${order}`, `/export/invoice?id=${others[0]}`, "/export/quickbooks"])
+  for (const url of [`/print/invoice/${others[0]}`, `/print/bol/${order}`, `/export/invoice?id=${others[0]}`, "/export/quickbooks?from=2020-01-01"])
     expect((await c.request.get(url)).status(), url).toBe(404);
   await page.goto("/billing");
   await expect(page).toHaveURL(/portal/);
