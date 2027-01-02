@@ -1,3 +1,4 @@
+import { isDay } from "@/domain/dates";
 import { csv } from "@/domain/format";
 import { getInvoice, listInvoices } from "@/server/billing";
 import { today, type Ctx } from "@/server/context";
@@ -57,7 +58,10 @@ async function build(ctx: Ctx, kind: string, q: URLSearchParams): Promise<{ name
 export async function GET(req: Request, { params }: RouteContext<"/export/[kind]">) {
   const ctx = await currentUser();
   if (!ctx) return new Response("Sign in first.", { status: 401 });
-  const out = await build(ctx, (await params).kind, new URL(req.url).searchParams);
+  const kind = (await params).kind;
+  const q = new URL(req.url).searchParams;
+  if (kind === "quickbooks" && !isDay(q.get("from") ?? "")) return new Response("Pick a valid from date.", { status: 400 });
+  const out = await build(ctx, kind, q);
   if (!out) return new Response("Nothing to export.", { status: 404 });
   return new Response(csv(out.rows), { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${out.name}.csv"`, "cache-control": "no-store" } });
 }
